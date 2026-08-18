@@ -117,6 +117,12 @@ const CONTENT_FILTER_PATTERN = /\b(?:incomplete:\s*)?content_filter\b/i;
 const ACCOUNT_POLICY_PATTERN = /\bcyber_policy\b|trusted access for cyber/i;
 const STALE_RESPONSE_ITEM_PATTERNS = [/\bItem with id ['"][^'"]+['"] not found\.?/i, /previous[ _]?response/i] as const;
 const STALE_RESPONSE_ITEM_DETAIL_PATTERN = /not[ _]?found|invalid|expired|stale|zero[ _-]?data[ _-]?retention/i;
+// StepCode's Responses fleet can reject reasoning ciphertext minted by a
+// different replica. The request is valid and succeeds when it is routed to a
+// replica with the matching decryption key, so this exact proxy error is safe
+// to replay before any output or side effect has been emitted.
+const STEPCODE_ENCRYPTED_CONTENT_PATTERN =
+	/encrypted content[\s\S]*could not be verified[\s\S]*could not be decrypted or parsed[\s\S]*code=30000/i;
 /**
  * Local llama.cpp / Ollama deterministic tool-call argument JSON parse failure.
  * The model emitted invalid JSON in a tool call and the server returned HTTP 500
@@ -390,6 +396,16 @@ function classifyText(errorMessage: string | undefined, errorStatus: number | un
 		if (reason === "CONCURRENT_LIMIT") kinds |= Flag.Transient;
 		if ((api === "openai-responses" || api === "openai-codex-responses") && isStaleResponsesText(errorMessage)) {
 			kinds |= Flag.StaleResponsesItem;
+		}
+		// StepCode reports this fleet-key mismatch as HTTP 400/code=30000. It is
+		// not a malformed request: retrying the same replay-safe turn can land on
+		// a replica that can decrypt the opaque reasoning content.
+		if (
+			(api === "openai-responses" || api === "openai-codex-responses") &&
+			statusClean === 400 &&
+			STEPCODE_ENCRYPTED_CONTENT_PATTERN.test(cleanMessage)
+		) {
+			kinds |= Flag.Transient;
 		}
 
 		// Copilot's `model_not_supported` fleet-skew rejection is transient.

@@ -88,6 +88,34 @@ describe("error-id classification", () => {
 		expect(AIError.retriable(id)).toBe(false);
 	});
 
+	it("classifies StepCode encrypted-content key mismatches as transient", () => {
+		const messageText =
+			"400 The encrypted content gAAA...qaY= could not be verified. Reason: Encrypted content could not be decrypted or parsed. [trace_id=test code=30000]";
+		const assistant = message({
+			api: "openai-responses",
+			provider: "stepcode-sf",
+			model: "gpt-5.6-sol",
+			errorStatus: 400,
+			errorMessage: messageText,
+		});
+		const id = AIError.classifyMessage(assistant);
+		expect(AIError.is(id, AIError.Flag.Transient)).toBe(true);
+		expect(AIError.retriable(id)).toBe(true);
+	});
+
+	it("does not retry generic encrypted-content parse failures", () => {
+		const id = AIError.classifyMessage(
+			message({
+				api: "openai-responses",
+				provider: "openai",
+				model: "gpt-5",
+				errorStatus: 400,
+				errorMessage: "400 encrypted content could not be verified or parsed",
+			}),
+		);
+		expect(AIError.is(id, AIError.Flag.Transient)).toBe(false);
+		expect(AIError.retriable(id)).toBe(false);
+	});
 	it("keeps raw status fallback unclassified", () => {
 		const id = 503;
 		expect(AIError.is(id, AIError.Flag.Class)).toBe(false);
